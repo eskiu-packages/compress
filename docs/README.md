@@ -58,6 +58,8 @@ What the reader refuses, with an error:
 - encrypted entries, methods other than stored and deflate, and archives split over disks;
 - an entry whose data inflates past the size its directory states, or whose stated size is
   over the reader's limit (`z.limit`, 1 GB by default);
+- for `extract_all`, an archive whose entries add up to more than `z.total_limit` (16 GB by
+  default) or share the same data;
 - for `extract_all`, any entry name that is empty, absolute (`/x`, `\x`, `C:x`) or has a
   `..` component with either separator. All names are checked before anything is written.
   Symbolic links are written as regular files holding the link target.

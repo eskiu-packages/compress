@@ -408,6 +408,14 @@ modification time (Unix seconds), external attributes (Unix mode in the high 16 
 when the archive comes from Unix), the offset of its local header and whether it is a
 directory.
 
+### ZIP_DEFAULT_TOTAL_LIMIT
+
+```eskiu
+const uint64 ZIP_DEFAULT_TOTAL_LIMIT = 17179869184;
+```
+
+The most bytes ZipReader_extract_all writes unless total_limit is changed (16 GB).
+
 ### ZipReader
 
 ```eskiu
@@ -418,11 +426,12 @@ struct ZipReader {
     uint64 shift;
     uint64 limit;
     List<ZipEntry> entries;
+    uint64 total_limit;
 }
 ```
 
 An open archive: the bytes (owned when read from a file), the entries, and the most
-bytes one entry may decompress to (limit).
+bytes one entry may decompress to (limit) and extract_all may write in all (total_limit).
 
 ### ZipWriter
 
@@ -522,7 +531,9 @@ Result<int, string> ZipReader_extract_all(ZipReader* self, string dir)
 ```
 
 Writes every entry under dir (created if needed). Every name is checked
-before anything is written. Returns the number of entries written.
+before anything is written, and so are the sizes: an archive whose entries come to
+more than total_limit, or share their data (a small file that would fill the disk),
+is refused. Returns the number of entries written.
 
 ### ZipWriter_new
 

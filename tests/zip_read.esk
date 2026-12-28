@@ -121,6 +121,43 @@ void refuse(string tmp, string archive) {
     }
 }
 
+// Entries that point at the same data, and a total over the limit, are refused.
+void bombs(string tmp) {
+    ZipWriter w = ZipWriter_new();
+    defer w.free();
+    *uint8 zeros = alloc<uint8>(100000);
+    defer free((*void)zeros);
+    for (i in 0..40) {
+        let name: String;
+        String_format(&name, "f%02d", i);
+        w.add(name.data, zeros, 100000, 6);
+        name.free();
+    }
+    Result<Bytes, string> made = w.finish();
+    if (!made.ok) {
+        fail("bombs", "finish", made.error);
+        return;
+    }
+    Bytes b = made.value;
+    defer b.free();
+    ZipReader z = ZipReader_from(b.data, (uint64)b.len).value;
+    defer z.close();
+    let dir: String;
+    defer dir.free();
+    String_format(&dir, "%s/bombs", tmp);
+    z.total_limit = 3900000;
+    if (z.extract_all(dir.data).ok) fail("bombs", "total", "extracted");
+    z.total_limit = ZIP_DEFAULT_TOTAL_LIMIT;
+    // As if every entry named the first one's data, in an archive as small as one.
+    uint64 whole = z.len;
+    z.len = 400;
+    if (z.extract_all(dir.data).ok) fail("bombs", "shared", "extracted");
+    if (fs_exists(dir.data) == 1) fail("bombs", "refused", "created the directory");
+    z.len = whole;
+    Result<int, string> x = z.extract_all(dir.data);
+    if (!x.ok || x.value != 40) fail("bombs", "whole", x.ok ? "wrong count" : x.error);
+}
+
 int main() {
     let text: String;
     text.init(4096);
@@ -165,6 +202,7 @@ int main() {
     refuse(tmp.data, "unsafe_deep.zip");
     refuse(tmp.data, "unsafe_back.zip");
     refuse(tmp.data, "unsafe_drive.zip");
+    bombs(tmp.data);
     fs_remove_all(tmp.data);
     tmp.free();
     if (fails == 0) printf("zip_read: %d entries ok\n", count);
