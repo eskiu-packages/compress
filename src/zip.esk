@@ -73,6 +73,8 @@ struct ZipReader {
     uint64 limit;
     List<ZipEntry> entries;
     uint64 total_limit;
+    *int _names;       // entry numbers + 1 by the hash of their name, 0 for a free place
+    uint32 _mask;
 }
 
 struct _ZipCentral {
@@ -178,6 +180,8 @@ void ZipReader_close(ZipReader* self) {
     for (i in 0..self.entries.size) String_free(&self.entries.data[i].name);
     if (self.entries.data != null) List_free<ZipEntry>(&self.entries);
     if (self.owned && self.data != null) free((*void)self.data);
+    if (self._names != null) free(self._names);
+    self._names = null;
     self.data = null;
     self.len = 0;
     self.owned = false;
@@ -193,8 +197,50 @@ ZipEntry* ZipReader_entry(ZipReader* self, int i) {
     return &self.entries.data[i];
 }
 
-// The index of the entry with this name, or -1.
+uint32 _zip_hash(string name) {
+    uint32 h = 2166136261;
+    for (int64 i = 0; name[i] != 0; i++) h = (h ^ (uint32)(uint8)name[i]) * 16777619;
+    return h ^ (h >> 15);
+}
+
+// The table of names of an archive of more than a few entries. Made on opening, so several
+// threads can look names up.
+void _zip_index(ZipReader* self) {
+    int n = self.entries.size;
+    if (n < 16 || n > 0x20000000) return;
+    int places = 32;
+    while (places < n * 2) places = places * 2;
+    self._names = alloc<int>(places);
+    self._mask = (uint32)places - 1;
+    for (i in 0..n) {
+        uint32 at = _zip_hash(self.entries.data[i].name.data) & self._mask;
+        // The first entry of a name comes first. A run this long is a set of names made to
+        // collide: leave the table out.
+        int steps = 0;
+        while (self._names[at] != 0) {
+            at = (at + 1) & self._mask;
+            steps++;
+            if (steps > 4096) {
+                free(self._names);
+                self._names = null;
+                return;
+            }
+        }
+        self._names[at] = i + 1;
+    }
+}
+
+// The index of the (first) entry with this name, or -1.
 int ZipReader_find(ZipReader* self, string name) {
+    if (self._names != null) {
+        uint32 at = _zip_hash(name) & self._mask;
+        while (self._names[at] != 0) {
+            int i = self._names[at] - 1;
+            if (strcmp(self.entries.data[i].name.data, name) == 0) return i;
+            at = (at + 1) & self._mask;
+        }
+        return -1;
+    }
     for (i in 0..self.entries.size) {
         if (strcmp(self.entries.data[i].name.data, name) == 0) return i;
     }
@@ -315,6 +361,7 @@ string _zip_parse(ZipReader* self) {
         p += total;
         left -= total;
     }
+    _zip_index(self);
     return null;
 }
 
@@ -400,9 +447,41 @@ Result<Bytes, string> ZipReader_read_name(ZipReader* self, string name) {
     return self.read(i);
 }
 
+// Whether Windows can create every part of `name` as written: no device (CON, NUL.txt),
+// no stream (a.txt:x) or other character it refuses, and no dot or space at a part's end,
+// which it drops.
+bool _zip_windows_name(string name) {
+    string[6] devices = {"con", "prn", "aux", "nul", "com", "lpt"};
+    int n = (int)strlen(name);
+    int start = 0;
+    for (i in 0..n + 1) {
+        if (i < n && name[i] != '/' && name[i] != '\\') {
+            if ((uint8)name[i] < 32 || strchr("<>:\"|?*", (int)name[i]) != null) return false;
+            continue;
+        }
+        int len = i - start;
+        if (len > 0 && !(len == 1 && name[start] == '.') && (name[i - 1] == '.' || name[i - 1] == ' ')) return false;
+        int stem = 0;
+        while (stem < len && name[start + stem] != '.') stem++;
+        while (stem > 0 && name[start + stem - 1] == ' ') stem--;
+        for (k in 0..6) {
+            bool numbered = k >= 4;
+            if (stem != (numbered ? 4 : 3)) continue;
+            bool same = true;
+            for (j in 0..3) {
+                if (((int)name[start + j] | 32) != (int)devices[k][j]) same = false;
+            }
+            if (same && (!numbered || (name[start + 3] >= '1' && name[start + 3] <= '9'))) return false;
+        }
+        start = i + 1;
+    }
+    return true;
+}
+
 // True when a name is safe to create under a directory: not empty, not
 // absolute (no leading slash or backslash, no drive letter) and without a
-// ".." component (either separator counts).
+// ".." component (either separator counts). On Windows, also without device names
+// (CON, NUL), streams (a.txt:x) or characters it refuses.
 bool zip_name_is_safe(string name) {
     int n = (int)strlen(name);
     if (n == 0) return false;
@@ -415,7 +494,11 @@ bool zip_name_is_safe(string name) {
             start = i + 1;
         }
     }
+#ifdef _WIN32
+    return _zip_windows_name(name);
+#else
     return true;
+#endif
 }
 
 // Writes every entry under dir (created if needed). Every name is checked

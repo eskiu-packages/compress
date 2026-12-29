@@ -158,6 +158,31 @@ void bombs(string tmp) {
     if (!x.ok || x.value != 40) fail("bombs", "whole", x.ok ? "wrong count" : x.error);
 }
 
+// An archive with enough entries for the table of names; "n7" is there twice.
+void many() {
+    ZipWriter w = ZipWriter_new();
+    String name;
+    for (i in 0..3000) {
+        name.clear();
+        name.appendf("n%d", i);
+        w.add(name.data, (*uint8)&i, 4, 0);
+    }
+    w.add("n7", (*uint8)"twice", 5, 0);
+    Bytes b = w.finish().value;
+    ZipReader z = ZipReader_from(b.data, (uint64)b.len).value;
+    if (z._names == null) fail("many", "names", "no table");
+    for (i in 0..3000) {
+        name.clear();
+        name.appendf("n%d", i);
+        if (z.find(name.data) != i) fail("many", name.data, "wrong entry");
+    }
+    if (z.find("n3000") != -1 || z.find("") != -1) fail("many", "missing", "found");
+    z.close();
+    w.free();
+    b.free();
+    name.free();
+}
+
 int main() {
     let text: String;
     text.init(4096);
@@ -189,6 +214,16 @@ int main() {
 
     if (!zip_name_is_safe("a/b.txt") || !zip_name_is_safe("..a/b..") || !zip_name_is_safe("./x")) fail("names", "safe", "rejected");
     if (zip_name_is_safe("") || zip_name_is_safe("..") || zip_name_is_safe("a/..") || zip_name_is_safe("\\x") || zip_name_is_safe("c:x")) fail("names", "unsafe", "accepted");
+
+    string[12] refused = {"CON", "a/nul.txt", "a.txt:x", "Com1", "lpt9.log", "aux ", "a./b", "b ", "a?b", "a|b", "con .txt", "x\x01"};
+    for (i in 0..12) {
+        if (_zip_windows_name(refused[i])) fail("windows", refused[i], "accepted");
+    }
+    string[6] fine = {"a/b.txt", "./x", "console.txt", "com10", "com0", "null"};
+    for (i in 0..6) {
+        if (!_zip_windows_name(fine[i])) fail("windows", fine[i], "rejected");
+    }
+    many();
 
     let tmp: String;
     tmp.init(128);

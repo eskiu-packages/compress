@@ -479,7 +479,7 @@ Entry i (0 to count - 1).
 int ZipReader_find(ZipReader* self, string name)
 ```
 
-The index of the entry with this name, or -1.
+The index of the (first) entry with this name, or -1.
 
 ### ZipReader_from
 
@@ -522,7 +522,8 @@ bool zip_name_is_safe(string name)
 
 True when a name is safe to create under a directory: not empty, not
 absolute (no leading slash or backslash, no drive letter) and without a
-".." component (either separator counts).
+".." component (either separator counts). On Windows, also without device names
+(CON, NUL), streams (a.txt:x) or characters it refuses.
 
 ### ZipReader_extract_all
 
